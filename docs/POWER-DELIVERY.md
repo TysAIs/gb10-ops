@@ -51,6 +51,8 @@ Measured Oct 16, 2026 on healthy units via llama-benchy and cuBLAS GEMM.
 
 ## Recommendation
 
-**2200 MHz** is the standard: proven safe across multiple units, 38W
-margin to the 88W defect threshold, best balance of performance and
-safety for 24/7 operation.
+**2200 MHz** is the standard: proven safe across multiple units, best
+balance of performance and safety for 24/7 operation. The margin is
+38 W against the worst-case GEMM draw that the cap still allows
+(~50 W), and 61 W against the inference figure it actually runs at
+(27 W); both are quoted against the 88 W defect threshold above.
