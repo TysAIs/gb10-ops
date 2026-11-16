@@ -31,8 +31,9 @@ live with no restart, against the 4-node TensorFold DeepSeek endpoint.
 Every delta is inside the run spread: any true serving cost of the cap
 is under ~0.25%. (The burn test below measures something else: a pure
 all-core CPU workload, where the cap costs real throughput and buys
-~15 C. Serving is not CPU-bound at these levels.) Full run data: goal
-workspace hidden_files/cpu-ab-v2/ (results.json, summary.md).
+~15 C. Serving is not CPU-bound at these levels.) Raw run data
+(per-run JSON, summary) is not published with this repo; the table
+above is the released summary.
 
 ### Confirmation re-test (2026-11-02, later the same day)
 

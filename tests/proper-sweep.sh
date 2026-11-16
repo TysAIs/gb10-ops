@@ -3,6 +3,9 @@
 # The standard is 2200 MHz (deploy/apply-2200.sh). This sweep measures
 # other caps for comparison and always restores 2200 MHz on exit.
 # Uses llama-benchy (the correct tool): pp=2048, tg=128, 3 runs per cap.
+# A cap that fails to apply, or a failed llama-benchy run, aborts the sweep:
+# the numbers are only meaningful under the cap they are labelled with.
+# 2200 MHz is restored on exit either way.
 #
 # Required environment (use YOUR nodes / endpoint / model):
 #   NODE1=gb10@node1  NODE2=gb10@node2        # two nodes in the setup
@@ -11,7 +14,7 @@
 # Optional:
 #   CAPS="2000 2100 2200"                   # caps to test
 
-set -e
+set -uo pipefail
 
 : "${NODE1:?set NODE1, e.g. gb10@node1}"
 : "${NODE2:?set NODE2, e.g. gb10@node2}"
@@ -24,12 +27,19 @@ mkdir -p "$RESULTS_DIR"
 log() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$RESULTS_DIR/sweep.log"; }
 
 set_cap() {
-    local mhz=$1 host
+    local mhz=$1 host failed=0
     log "Setting cap to ${mhz} MHz on both nodes..."
     for host in "$NODE1" "$NODE2"; do
-        ssh -o ConnectTimeout=8 -o StrictHostKeyChecking=no "$host" "sudo nvidia-smi -lgc 0,$mhz" 2>&1 | grep -q "All done" \
-            && log "  $host: OK" || log "  $host: FAILED"
+        if ssh -o ConnectTimeout=8 -o StrictHostKeyChecking=no "$host" "sudo nvidia-smi -lgc 0,$mhz" 2>&1 | grep -q "All done"; then
+            log "  $host: OK"
+        else
+            log "  $host: FAILED"
+            failed=1
+        fi
     done
+    # A cap that did not apply makes every number that follows wrong, so the
+    # sweep aborts instead of reporting a label it never held.
+    return $failed
 }
 
 restore() {
@@ -46,7 +56,7 @@ log ""
 
 for MHZ in $CAPS; do
     log "===== ${MHZ} MHz ====="
-    set_cap "$MHZ"
+    set_cap "$MHZ" || { log "Aborting: cap not applied on every node"; exit 2; }
     sleep 10
 
     # Background power/temp sampling on NODE1
@@ -57,7 +67,7 @@ for MHZ in $CAPS; do
     METRICS_PID=$!
 
     log "Running llama-benchy (pp=2048, tg=128, 3 runs)..."
-    uvx llama-benchy \
+    if ! uvx llama-benchy \
         --base-url "$VLLM_URL" \
         --model "$MODEL" \
         --served-model-name "$MODEL" \
@@ -68,6 +78,11 @@ for MHZ in $CAPS; do
         --latency-mode generation \
         --format json \
         2>&1 | tee "$RESULTS_DIR/benchy-${MHZ}.json" | tail -20
+    then
+        kill $METRICS_PID 2>/dev/null || true
+        log "ERROR: llama-benchy failed at ${MHZ} MHz; aborting (2200 MHz restored on exit)"
+        exit 2
+    fi
 
     kill $METRICS_PID 2>/dev/null || true
     wait $METRICS_PID 2>/dev/null || true

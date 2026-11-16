@@ -106,8 +106,11 @@ match them. A cable that fails in one cage may train fine in another.
 
 ## Node standard on every fabric node
 
-- Kernel pinned `6.17.0-1032-nvidia`, identical on all nodes
-  (`docs/HARDENING.md`). Mixed kernels invalidate NCCL/RoCE results.
+- Kernel: the qualified baseline `7.0.0-1019-nvidia-64k` (64 KiB pages,
+  `getconf PAGESIZE` = 65536), identical on all nodes, with
+  `6.17.0-1032-nvidia` installed everywhere as the shared rollback
+  (`docs/HARDENING.md`). Mixed kernels or page sizes between nodes
+  invalidate NCCL/RoCE results — that is an error state, not a variant.
 - GPU cap 2200 MHz (`gb10-clock-cap.service`) and CPU cap 2808 MHz
   (`gb10-cpu-cap.service`). `clocks.max` still reads 3003 under the GPU
   lock; verify under load (BF16 GEMM pins SM at ~2190 MHz).

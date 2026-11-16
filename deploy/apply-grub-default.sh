@@ -92,18 +92,34 @@ elif sudo -n true 2>/dev/null; then
 fi
 
 want_quoted="\"${WANT}\""
+# The standard has two halves: /etc/default/grub's GRUB_DEFAULT, and the
+# generated grub.cfg default it is supposed to produce. Comparing only the
+# first half is the read people skip, so the verdict covers neither as
+# "aligned" unless both agree.
+if [ -r "$GRUBCFG" ] || sudo -n true 2>/dev/null; then
+    cfg_def=$(default_of "$GRUBCFG")
+    cfg_state="drift"
+    [ "$cfg_def" = "$want_quoted" ] && cfg_state="aligned"
+else
+    cfg_def="(unreadable without sudo)"
+    cfg_state="unknown"
+fi
 if [ "$MODE" = "check" ]; then
     echo "config GRUB_DEFAULT=${cur}"
     echo "target ${want_quoted}"
     echo "kernel-image $( [ -e "/boot/vmlinuz-${KERNEL}" ] && echo present || echo MISSING )"
     echo "menu-entry ${menu_ok}"
-    if [ -r "$GRUBCFG" ] || sudo -n true 2>/dev/null; then
-        echo "cfg-default $(default_of "$GRUBCFG")"
-    else
-        echo "cfg-default (unreadable without sudo)"
-    fi
+    echo "cfg-default ${cfg_def}"
+    echo "cfg-state ${cfg_state}"
     echo "running-kernel $(uname -r)"
-    if [ "$cur" = "$want_quoted" ]; then echo "verdict ALIGNED"; exit 0; fi
+    if [ "$cur" = "$want_quoted" ] && [ "$cfg_state" != "drift" ]; then
+        if [ "$cfg_state" = "unknown" ]; then
+            echo "verdict ALIGNED (config half only; grub.cfg needs sudo to read)"
+        else
+            echo "verdict ALIGNED"
+        fi
+        exit 0
+    fi
     echo "verdict DRIFT"
     exit 1
 fi
@@ -126,6 +142,15 @@ fi
 
 stamp=$(date +%Y%m%d-%H%M%S)
 $SUDO cp -p "$CFG" "${CFG}.bak-${stamp}" || exit 2
+# Any refusal after this point restores the config, so "refuses to touch
+# anything" is literally true for a node that does not qualify.
+rollback_cfg() {
+    if $SUDO cp -p "${CFG}.bak-${stamp}" "$CFG"; then
+        echo "ROLLBACK: ${CFG} restored from ${CFG}.bak-${stamp}"
+    else
+        echo "WARNING: ${CFG} left modified; the original is ${CFG}.bak-${stamp}"
+    fi
+}
 # Replace only the GRUB_DEFAULT line; every other line is left byte-identical.
 awk -v w="$WANT" '
     /^[[:space:]]*GRUB_DEFAULT=/ { print "GRUB_DEFAULT=\"" w "\""; seen=1; next }
@@ -143,23 +168,32 @@ newcfg=$($SUDO mktemp /boot/grub/.grub-cfg-gb10.XXXXXX) || exit 2
 if ! $SUDO grub-mkconfig -o "$newcfg" >/tmp/grub-mkconfig.log.$$ 2>&1; then
     echo "ERROR: grub-mkconfig failed; grub.cfg untouched. Log:"
     tail -5 /tmp/grub-mkconfig.log.$$
+    rollback_cfg
     exit 2
 fi
 $SUDO chmod 644 "$newcfg"
 if ! grep -qF "menuentry '${WANT#*>}'" "$newcfg"; then
     echo "ERROR: generated menu has no entry '${WANT#*>}'; grub.cfg untouched"
+    rollback_cfg
     exit 2
 fi
 if ! $SUDO grub-script-check "$newcfg" 2>/dev/null; then
     echo "ERROR: grub-script-check rejected the generated config; grub.cfg untouched"
+    rollback_cfg
     exit 2
 fi
 $SUDO install -m 600 -o root -g root "$newcfg" "$GRUBCFG" || exit 2
 
 echo "config GRUB_DEFAULT=$(grep -E '^[[:space:]]*GRUB_DEFAULT=' "$CFG" | head -1 | sed -e 's/^[[:space:]]*GRUB_DEFAULT=//')"
-echo "cfg-default $(default_of "$GRUBCFG")"
+cfg_def=$(default_of "$GRUBCFG")
+echo "cfg-default ${cfg_def}"
 echo "menu-entry yes"
 echo "running-kernel $(uname -r) (unchanged; new default applies at next boot)"
+if [ "$cfg_def" != "$want_quoted" ]; then
+    echo "ERROR: ${CFG} was written, but grub.cfg's default is not the target entry;"
+    echo "       the node is NOT aligned — re-run grub-mkconfig and re-check."
+    exit 2
+fi
 echo "verdict APPLIED"
 exit 0
 REMOTE_SCRIPT

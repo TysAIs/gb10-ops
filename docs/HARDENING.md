@@ -90,8 +90,11 @@ the generated menu really contains that entry, and `grub-script-check`
 accepts the result. It regenerates into a root-owned temp file and only
 then installs it, so a failed `grub-mkconfig` can never leave a
 truncated `grub.cfg` on a node whose `GRUB_TIMEOUT=0` gives you no menu
-to recover from. The new default takes effect at the next natural boot,
-so serving is never interrupted by the change.
+to recover from. A refusal that happens after `/etc/default/grub` was
+already written restores that file from its timestamped backup, so the
+refusal is real: the node is left exactly as it was found. The new
+default takes effect at the next natural boot, so serving is never
+interrupted by the change.
 
 Verification is two reads, and the second is the one people skip:
 
@@ -99,6 +102,14 @@ Verification is two reads, and the second is the one people skip:
 grep GRUB_DEFAULT /etc/default/grub
 sudo grep -E '^\s*set default=' /boot/grub/grub.cfg | grep -v next_entry
 ```
+
+`--check` does both reads itself: it prints `cfg-state
+aligned|drift|unknown` and returns `verdict ALIGNED` only when the
+config line and the generated `grub.cfg` default agree. Where
+`grub.cfg` cannot be read without sudo it says so — `ALIGNED (config
+half only; grub.cfg needs sudo to read)` — instead of implying both
+were read, and `apply` refuses with exit 2 if the generated default did
+not land.
 
 The `grep -v next_entry` matters: `grub.cfg` also contains
 `set default="${next_entry}"` for the one-shot `grub-reboot` override.

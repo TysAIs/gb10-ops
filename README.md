@@ -37,14 +37,17 @@ GB10 units can hard power-off at ~88W GPU draw, a power-delivery defect
 NVIDIA acknowledged in July 2026 (see `docs/POWER-DELIVERY.md`). The cap
 keeps power well clear of it:
 
-| Cap | Prefill | Power (inference) | Margin to 88W defect |
-|---|---|---|---|
-| 2000 | 2,880 tok/s | 21W | 48W |
-| 2100 | 2,905 tok/s | 24W | 43W |
-| **2200** | **3,009 tok/s** | **27W** | **38W** |
+| Cap | Prefill | Power (inference) | Power (GEMM) | Margin to 88W defect |
+|---|---|---|---|---|
+| 2000 | 2,880 tok/s | 21W | ~40W (est) | 48W |
+| 2100 | 2,905 tok/s | 24W | — | 43W |
+| **2200** | **3,009 tok/s** | **27W** | **~50W (est)** | **38W** |
 
-Measured Oct 16, 2026. Decode is memory-bound (~73 tok/s), flat across
-caps; higher caps showed no meaningful gain, so 2200 is the standard.
+Measured Oct 16, 2026. The defect margin is quoted against the GEMM
+number, the worst case in `docs/POWER-DELIVERY.md`: inference alone sits
+further from the threshold (61W at 2200 MHz). Decode is memory-bound
+(~73 tok/s), flat across caps; higher caps showed no meaningful gain,
+so 2200 is the standard.
 
 ### Why 2808 MHz CPU?
 
