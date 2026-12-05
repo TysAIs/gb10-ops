@@ -1,0 +1,50 @@
+# Version matrix: what is qualified, applied, and forbidden
+
+One row per component of the GB10 node standard. This file is the
+version record for the reference four-node cluster the repo is
+maintained against (two NVIDIA DGX Spark units, two Acer Veriton
+GB10 units, one TP4 serving ring); the standard itself is for any
+GB10 device, any node count.
+
+Reading the states:
+
+- **Qualified**: accepted as the standard after evaluation.
+- **Applied, verified (date)**: running on the reference cluster and
+  read back on that date. This repo records only applied and
+  verified state; a version nobody has run is never written as
+  applied.
+- **Pending verification**: staged or in qualification. It becomes
+  applied only when the `docs/UPDATE-CYCLE.md` checklist passes on
+  the nodes, with that date.
+- **Forbidden**: never install or boot. Not a preference; each entry
+  carries its reason.
+
+Node differences are recorded as generations (NVIDIA unit / Acer
+unit), never as hostnames. Firmware is one-way: there is no firmware
+rollback on this platform, so the rollback column for firmware rows
+is the compensating control (pre-update snapshot, canary order).
+
+| Component | Qualified | Applied on the reference cluster | Rollback | Forbidden / notes |
+|---|---|---|---|---|
+| DGX OS | 7.6.0 | 7.6.0, verified 2026-12-05 (all four nodes) | Previous OTA state per NVIDIA path | DGX OS 8 is not released for Spark; a reflash buys nothing over the in-place path |
+| Ubuntu base | 24.04 LTS | 24.04.5, verified 2026-12-05 (three nodes); one node at 24.04.4, alignment pending verification | n/a | Point-release drift across a cluster is a defect to close, not a variant |
+| Kernel | 7.0.0-1019-nvidia-64k (64 KiB pages) | 7.0.0-1019-nvidia-64k, verified 2026-12-05 (all four nodes) | 6.17.0-1032-nvidia, installed on every node | **7.0.0-1024 in any form**: idle resets, freezes, bootloops, no qualification. Never mix kernels or page sizes across a cluster |
+| Kernel, next | 7.0.0-1025-nvidia-64k | **Pending verification** (Dec 2026 cycle): carries the CVE-2026-98432 fix; must land with `nvidia-spark-initcall-bl` 1.0-2 in the same update set | 7.0.0-1019-nvidia-64k stays installed and pinned-selectable | No published inference timings exist for 1025; qualification is the before/after inference pair in `docs/UPDATE-CYCLE.md` |
+| GPU driver | 580.178.04 | 580.178.04, verified 2026-12-05 (all four nodes) | Official-path re-run (dist-upgrade plus fwupd); never hand-pin | Plain `apt upgrade` as the update path (torn driver/firmware pairing) |
+| CUDA (host) | 13.0 | 13.0, verified 2026-12-05 | With the driver, official path only | Container userspace versions are the serving recipe's record, not this matrix |
+| BIOS / UEFI | Per generation | NVIDIA units: 0ACUM028; Acer units: 0ACUM08; verified 2026-12-05 | None (firmware is one-way); pre-update snapshot is the control | The Acer generation is one revision behind; alignment via fwupd is part of the Dec 2026 cycle, pending verification |
+| EC firmware | Per generation | NVIDIA units: 3.13.7; Acer units: 3.5.8; verified 2026-12-05 | None (firmware is one-way) | Known issues by generation: 3.13.7 carries an ACPI fan-control regression report (fans hold ~2,500 RPM, ACPI writes ignored); both generations are exposed to the EC mailbox latch (`docs/UPDATE-CYCLE.md` section 5). Downgrading EC to chase the fan report is unofficial and not part of this standard |
+| SoC firmware | 2.158.15 (NVIDIA 7.6.0 table) | Per NVIDIA's 7.6.0 component table; per-node readback pending verification | None (firmware is one-way) | Recorded from the vendor table, not yet read back per node; do not cite as node-verified |
+| USB-C PD controller firmware | 0x00000519 | Verified 2026-11 (first-boot checklist); not re-verified 2026-12-05 | None (firmware is one-way) | Factory stub 0x00000001 is a silent fwupd failure state, not a version; see README first-boot checklist. Some units expose no PD entry to fwupd at all |
+| ConnectX-7 firmware | Per generation | NVIDIA units: 28.50.1002; Acer units: 28.45.4028; verified 2026-12-05 | None (firmware is one-way) | `doca-ofed` and `kernel-mft-dkms` are forbidden with any CX-7 firmware (they shadow the inbox mlx5 driver) |
+| Serving recipe | spark-ds41f 1126 (Christopher Owen) | 1126, verified 2026-12-05 (serving on all four nodes, one TP4 ring) | Previous recipe release per the recipe's own procedure | Recorded here as a version fact only; recipe internals are the recipe's own documentation. Requires DGX OS 7.6.0 stack or later |
+| Time sync | chrony, `rtcsync` disabled (layer 1); RTC devices removed on the kernel command line (layer 2) | **Pending verification** (Dec 2026 cycle) | Layer 1: restore the `rtcsync` line (re-arms the latch; not recommended). Layer 2: remove the grub.d file, `update-grub`, reboot | systemd-timesyncd as the time daemon on a GB10 node: its first-sync report is the latch trigger (`docs/UPDATE-CYCLE.md` section 5). Skip layer 2 where a node has no NTP route |
+| GRUB boot default | Explicit target-kernel entry | 7.0.0-1019-nvidia-64k entry, applied 2026-11; grub.cfg cross-check not re-verified 2026-12-05 | Re-pin to the rollback kernel's explicit entry | `GRUB_DEFAULT=saved` in any form (`docs/HARDENING.md`) |
+
+## How this matrix changes
+
+A row changes in the same commit series as the work it records, and
+only after the verification evidence exists: the update cycle's
+checklist output and the before/after inference pair. A row that
+cannot be re-verified at a later pass is marked as such, with the
+date it was last verified, rather than silently carried as current.

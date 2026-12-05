@@ -115,4 +115,9 @@ match them. A cable that fails in one cage may train fine in another.
   (`gb10-cpu-cap.service`). `clocks.max` still reads 3003 under the GPU
   lock; verify under load (BF16 GEMM pins SM at ~2190 MHz).
 - Headless: `multi-user.target`, display stack off.
+- Time sync: chrony with `rtcsync` disabled, so the kernel never
+  writes the hardware clock. One EC-latched node (near 611 MHz, no
+  throttle reason shown) silently drags the whole ring; the latch
+  checks are part of `deploy/health-check.sh`. Fix and recovery:
+  `docs/UPDATE-CYCLE.md` section 5.
 - Twin MTU 9000, static IPs per the table pattern above.

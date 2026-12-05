@@ -135,6 +135,14 @@ CVE-2026-98432 is a remote code execution bug in IPv4 TCP option
 handling. It is **unpatched on every GB10 kernel**, and the 6.17 line
 is end-of-life, so no kernel update fixes it today. Until a future
 kernel carries the fix, configuration mitigations are the answer.
+
+**Update 2026-12-05:** kernel `7.0.0-1025-nvidia-64k` carries the
+fix and is in qualification on the reference cluster (canary order,
+before/after inference pair per `docs/UPDATE-CYCLE.md`). Until it is
+applied and verified, the mitigations below stand unchanged, and
+`docs/VERSION-MATRIX.md` is the record of which state each component
+is in. The piece-by-piece keep/revert guidance below applies when
+1025 lands.
 Apply them identically on every node, on any kernel. GB10 nodes
 should be LAN/tailnet-only (not internet-exposed), so treat this as
 cheap insurance, not an emergency.

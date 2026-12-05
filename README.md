@@ -8,16 +8,19 @@
 
 ## The standard
 
-| Area | Standard | Where |
-|---|---|---|
-| GPU clock cap | **2200 MHz**, persisted by `gb10-clock-cap.service` | `deploy/apply-2200.sh` |
-| CPU clock cap | **2808 MHz** (X925 capped to the A725 ceiling), persisted by `gb10-cpu-cap.service` | `deploy/apply-2808.sh`, `docs/CPU-TUNING.md` |
-| Kernel | **Qualified `7.0.0-1019-nvidia-64k`** (64 KiB pages) on DGX OS 7.6, explicit GRUB pin; `6.17.0-1032-nvidia` kept installed as the known-good rollback | `docs/HARDENING.md` |
-| Boot default | **Explicit `7.0.0-1019-nvidia-64k` GRUB entry**, never `GRUB_DEFAULT=saved`; no reboot required | `deploy/apply-grub-default.sh`, `docs/HARDENING.md` |
-| Headless | `multi-user.target`, display stack off | `docs/DGX-OS-7.6-HEADLESS.md` |
-| Hardening | CVE sysctls + nftables LSRR/SSRR drop | `docs/HARDENING.md` |
-| Fabric (2+ nodes) | 200G ConnectX-7, twin IPs, MTU 9000, RDMA verified | `docs/QUAD-STACK.md` |
-| Node user | `gb10` (uid 1000) in the examples; use your own name consistently | this file |
+| Area | Standard | Where | Last verified |
+|---|---|---|---|
+| GPU clock cap | **2200 MHz**, persisted by `gb10-clock-cap.service` | `deploy/apply-2200.sh` | 2026-11 |
+| CPU clock cap | **2808 MHz** (X925 capped to the A725 ceiling), persisted by `gb10-cpu-cap.service` | `deploy/apply-2808.sh`, `docs/CPU-TUNING.md` | 2026-11 |
+| Kernel | **Qualified `7.0.0-1019-nvidia-64k`** (64 KiB pages) on DGX OS 7.6, explicit GRUB pin; `6.17.0-1032-nvidia` kept installed as the known-good rollback | `docs/HARDENING.md` | 2026-12-05 |
+| Boot default | **Explicit `7.0.0-1019-nvidia-64k` GRUB entry**, never `GRUB_DEFAULT=saved`; no reboot required | `deploy/apply-grub-default.sh`, `docs/HARDENING.md` | 2026-11 (grub.cfg half not re-verified) |
+| Headless | `multi-user.target`, display stack off | `docs/DGX-OS-7.6-HEADLESS.md` | 2026-11 |
+| Hardening | CVE sysctls + nftables LSRR/SSRR drop | `docs/HARDENING.md` | not re-verified (procedure current) |
+| Fabric (2+ nodes) | 200G ConnectX-7, twin IPs, MTU 9000, RDMA verified | `docs/QUAD-STACK.md` | 2026-11 |
+| Time sync | chrony with `rtcsync` disabled; no kernel hardware-clock writes (EC latch fix) | `docs/UPDATE-CYCLE.md` | pending verification |
+| Updates | Official path only (Dashboard, or dist-upgrade + fwupd), canary first, inference gate | `docs/UPDATE-CYCLE.md` | runbook 2026-12-05; first cycle pending verification |
+| Version record | Qualified / applied / forbidden per component | `docs/VERSION-MATRIX.md` | 2026-12-05 |
+| Node user | `gb10` (uid 1000) in the examples; use your own name consistently | this file | convention |
 
 **Kernel baseline (updated Nov 2026):** the standard kernel is
 `7.0.0-1019-nvidia-64k` on DGX OS 7.6, the qualified baseline for the
@@ -30,6 +33,16 @@ the qualified path is the -64k variant, deployed and verified as a
 uniform set; never mix kernels across a cluster. Also never install
 `doca-ofed` or the dkms MFT package (breaks the ConnectX-7). Details
 in `docs/HARDENING.md`.
+
+**Time sync (Dec 2026):** the kernel must never write the hardware
+clock on a GB10 node. That write can collide with fan/thermal
+traffic on the EC mailbox and latch the node near 611 MHz until AC
+power is pulled (root cause: Christopher Owen; `CREDITS.md`). The
+standard is chrony with `rtcsync` disabled, with the EC-backed clock
+devices removed on the kernel command line as the second layer.
+Full procedure, checks, and recovery: `docs/UPDATE-CYCLE.md`
+section 5. Rollout on the reference cluster is pending verification;
+`docs/VERSION-MATRIX.md` carries the state.
 
 ### Why 2200 MHz GPU?
 
@@ -173,26 +186,34 @@ warning-level deviation is a documented site choice.
 gb10-ops/
 ├── README.md                  # This file: the standard
 ├── LICENSE                    # MIT
+├── CREDITS.md                 # Credit: Owen (recipe, EC latch), maintainer, sources
 ├── DESCRIPTION-CHANGE.md      # GitHub repo description (final text)
 ├── assets/
 │   └── gb10-headline.jpg      # README banner image
 ├── deploy/
 │   ├── apply-2200.sh          # GPU cap → gb10-clock-cap.service
 │   ├── apply-2808.sh          # CPU cap → gb10-cpu-cap.service
-│   └── apply-grub-default.sh  # explicit GRUB boot default, never "saved"
+│   ├── apply-grub-default.sh  # explicit GRUB boot default, never "saved"
+│   └── health-check.sh        # read-only drift + EC latch check, all nodes
 ├── docs/
 │   ├── CPU-TUNING.md          # CPU cap evidence (A/B v2 + burn test)
 │   ├── POWER-DELIVERY.md      # Defect research and methodology
 │   ├── HARDENING.md           # Kernel baseline + CVE mitigations
 │   ├── DGX-OS-7.6-HEADLESS.md # Headless standard + DGX OS 7.6 kernel baseline
 │   ├── QUAD-STACK.md          # N-node 200G fabric (any node count)
+│   ├── UPDATE-CYCLE.md        # OS/kernel/driver/firmware update runbook + EC latch fix
+│   ├── VERSION-MATRIX.md      # Qualified / applied / forbidden versions, dated
 │   └── DEEPSEEK-PLANNING.md   # Serving-recipe notes (not the standard)
 └── tests/
-    └── proper-sweep.sh        # llama-benchy clock-cap sweep
+    ├── proper-sweep.sh        # llama-benchy clock-cap sweep
+    └── purity-scan.sh         # public-repo scan: no personal data, no internal names
 ```
 
 ## Attribution
 
+- **Christopher Owen**: spark-ds41f serving recipe; the GB10 EC
+  latch root cause, fix, and recovery procedure; the fan-control and
+  power-control drivers. Full credit in `CREDITS.md`.
 - **agjs/gb10-clock-cap**: Benchmark rigor, soak testing methodology
 - **hoesing/spark-gpu-throttle-check**: Power-delivery diagnostic
 - **miaai-lab/sparkLimiter**: Deployment pattern

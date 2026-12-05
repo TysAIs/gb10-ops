@@ -1,0 +1,321 @@
+# GB10 update cycle: OS, kernel, driver, and firmware updates
+
+How a GB10 node (or cluster) takes an OS, kernel, driver, or firmware
+update under this standard, and how the result is proven before the
+next node is touched. Written for the Dec 2026 cycle (DGX OS 7.6.0,
+kernel 7.0.0-1025 qualification, EC latch fix); the procedure is the
+standing one for every later cycle.
+
+Rules that govern the whole cycle:
+
+- **Official path only.** DGX Dashboard, or `apt dist-upgrade` plus
+  `fwupdmgr update`, then reboot. **Never plain `apt upgrade`**: it
+  can tear the driver/firmware pairing apart (a July 2026 field case
+  ended in a GPU-init Secure Boot failure with no clean rollback).
+- **Canary first.** One node takes the update, is verified end to end,
+  and re-benchmarked. Only then do the remaining nodes follow, one at
+  a time. On a serving cluster the canary is a worker node, not the
+  head, where the topology allows it.
+- **Snapshot before, verify after.** No node changes until its
+  pre-update state is recorded. No node is called updated until the
+  verification checklist below passes on it.
+- **Performance is a gate, not a hope.** Inference performance is
+  measured before the first node changes and re-measured after each
+  node. Caps are decided by inference tests, never burn tests
+  (README "Benchmarking"). A regression beyond noise stops the roll.
+- **No reboot of a serving node without explicit approval.** Firmware
+  flashing must not be power-interrupted; schedule it on stable AC.
+- **The repo records only what was applied and verified.** A version
+  enters `docs/VERSION-MATRIX.md` as applied only with its
+  verification date. Anything else is marked pending verification.
+
+## 1. Pre-update snapshot (per node)
+
+Record, into a dated directory kept with the node's records:
+
+```bash
+uname -r; getconf PAGESIZE
+cat /etc/os-release                      # Ubuntu point release
+nvidia-smi --query-gpu=driver_version --format=csv
+fwupdmgr get-devices                     # EC, PD controller, SoC firmware versions
+dpkg -l 'linux-image*' 'nvidia-driver*' | grep '^ii'
+grep GRUB_DEFAULT /etc/default/grub      # explicit entry, never "saved"
+cat /proc/cmdline                        # kho=off present
+sysctl user.max_user_namespaces net.mptcp.enabled
+sudo nft list table inet gb10filter      # hardening state (docs/HARDENING.md)
+systemctl is-active gb10-clock-cap gb10-cpu-cap
+rdma link                                # both fabric twins ACTIVE (cluster nodes)
+chronyc tracking                         # time-sync state (section 5)
+```
+
+Also record the serving health of the cluster (`:8000` health on the
+head node) and the inference baseline (section 3) before the first
+node changes. The snapshot is the rollback reference: if a step cannot
+be undone (firmware), the snapshot is the compensating control.
+
+## 2. Pre-flight asserts
+
+Stop the cycle if any of these fail on any node:
+
+- `doca-ofed` or `kernel-mft-dkms` is installed or in the update set
+  (breaks the ConnectX-7; `docs/HARDENING.md`).
+- The target kernel is in the forbidden set (`docs/VERSION-MATRIX.md`;
+  7.0.0-1024 in any form: idle resets and bootloops, no qualification).
+- A kernel move to 7.0.0-1025 does not include
+  `nvidia-spark-initcall-bl` 1.0-2 in the same update set. Without it,
+  measured RDMA latency rises (2.50 µs to 3.35 µs class); with it, the
+  latency is restored even headless.
+- The previous kernel stays installed and its explicit GRUB entry
+  stays selectable (the rollback target, section 4).
+- Approval for each serving node's reboot is in hand, and the node's
+  AC supply is stable for the firmware window.
+
+## 3. Inference performance verification (before and after)
+
+Use the repo's own method (README "Benchmarking"): `llama-benchy`,
+pp 2048, tg 128, exact-tg, 3 runs, generation latency mode, against
+the serving endpoint.
+
+```bash
+uvx llama-benchy \
+  --base-url http://<node>:<port>/v1 \
+  --model <model> --served-model-name <model> \
+  --pp 2048 --tg 128 --exact-tg --runs 3 --latency-mode generation
+```
+
+- Baseline on the current stack before the canary changes.
+- Re-run after the canary's reboot, and after each following node.
+- Compare pp (prefill, clock-sensitive), tg (decode), and e2e_ttft.
+  Kernel 7.0.0-1025 has no published inference timings; the baseline
+  pair is the only evidence that counts.
+- Also re-check RoCE latency after a kernel move (the 7.6.0 update's
+  `iommu.passthrough=0` change is a plausible fabric cost): both twins
+  ACTIVE, jumbo ping clean, `ib_write_bw` at the healthy reference in
+  `docs/QUAD-STACK.md`.
+- A regression beyond run-to-run noise stops the roll. The remaining
+  nodes stay on the old stack (a uniform old stack beats a mixed one)
+  and the finding goes in the matrix as the qualification result.
+
+## 4. Update steps (per node, canary first)
+
+```bash
+sudo apt-get update
+sudo apt-get dist-upgrade        # the official path; never plain apt upgrade
+fwupdmgr get-updates
+fwupdmgr update                  # stages firmware; a reboot activates it
+sudo reboot                      # only with approval, only when staged
+```
+
+Then the verification checklist (section 6) on that node, then the
+inference re-run (section 3), then the next node.
+
+## 5. Time sync: the EC latch fix (Christopher Owen)
+
+This section is part of every update cycle from Dec 2026 on, and it
+also stands alone: it can be applied to a node that takes no other
+update. The root cause, the fix, and the doctor check are
+**Christopher Owen's** work; credit and sources are in `CREDITS.md`.
+
+### The defect
+
+Every GB10 has an embedded controller (EC, a Microchip MEC172x)
+that keeps the hardware clock, runs the fans, and publishes the
+power budget the SoC may spend. All three sit behind one mailbox,
+and the host reaches that mailbox by two routes that share no lock:
+UEFI runtime services (the hardware-clock write, EC command 05 02)
+and Arm FF-A / ACPI (fan and thermal traffic).
+
+The NVIDIA kernel is built with `CONFIG_RTC_SYSTOHC`: once an NTP
+daemon reports the clock synchronised, the kernel writes the system
+time into the hardware clock, again every 11 minutes for as long as
+the machine is up. If a fan or thermal transaction lands on top of a
+clock write still in flight, the EC's publishing tasks can stop and
+do not restart:
+
+- the hardware clock freezes at that second,
+- the fan tachometers read 0 RPM,
+- the EC stops publishing the power budget; about 12 seconds later
+  the SoC watchdog falls back to fail-safe limits of 20 W package /
+  30 W system (a healthy node is allowed 140 W / 231 W).
+
+The GPU is fine; it has been handed a 20 W budget. It sits near
+611 MHz at about 12.5 W under full load, with **no throttle reason
+shown anywhere**. In a multi-node cluster one latched node silently
+drags the whole ring (about 45% slower on a three-node cluster in
+Owen's measurement). A warm reboot does not clear it: the reboot
+resets the SoC and leaves the EC running. **Only removing AC power
+for 1 to 5 minutes clears a latched EC.** Roughly a dozen NVIDIA
+forum threads across ten months describe this one signature (500 to
+850 MHz, 10 to 20 W, no throttle reason, cured by unplugging) on
+Founders Edition Sparks and on ASUS, MSI, and Gigabyte GB10
+machines. Full write-up: Owen's
+[spark-ds41f recovery doc](https://github.com/christopherowen/spark-ds41f/blob/main/docs/recovery.md).
+
+Every boot rolls the dice once in the worst window: the first NTP
+sync lands 35 to 50 seconds after boot, while desktop and system
+daemons are starting up and polling the EC. The fix therefore has
+two layers: stop the kernel's clock writes, then remove the clock
+device so no runtime write can happen at all.
+
+### Layer 1: chrony without rtcsync (no reboot)
+
+```bash
+sudo apt-get update && sudo apt-get install -y chrony
+sudo sed -i 's/^[[:space:]]*rtcsync/# rtcsync/' /etc/chrony/chrony.conf
+sudo systemctl restart chrony
+```
+
+Installing chrony replaces systemd-timesyncd (apt removes the old
+one). Commenting out `rtcsync` stops chrony from telling the kernel
+the clock is synchronised, so the kernel never writes the hardware
+clock. The system clock still follows NTP, to under a millisecond.
+spark-ds41f ships the same three steps as
+`sudo scripts/configure-time-sync`, with a result check.
+
+Verify (this is the check that matters):
+
+```bash
+chronyc tracking    # a source, and "Leap status: Normal"
+```
+
+```python
+python3 -c '
+import ctypes
+class timex(ctypes.Structure):
+    _fields_ = [("modes", ctypes.c_uint), ("offset", ctypes.c_long), ("freq", ctypes.c_long),
+                ("maxerror", ctypes.c_long), ("esterror", ctypes.c_long), ("status", ctypes.c_int)] + [(f"p{i}", ctypes.c_long) for i in range(21)]
+tx = timex()
+ctypes.CDLL("libc.so.6").adjtimex(ctypes.byref(tx))
+print(f"status=0x{tx.status:x} STA_UNSYNC={bool(tx.status & 0x40)}")
+'
+```
+
+`STA_UNSYNC=True` is the answer you want. It reads like a fault and
+is the opposite: chrony is keeping the time, and the kernel,
+believing nobody is, leaves the hardware clock alone.
+`bin/spark doctor --live` in spark-ds41f makes the same check on
+every node of a cluster.
+
+### Layer 2: take the hardware clock away from Linux (reboot)
+
+Layer 1 stops the periodic write. A stray `hwclock --systohc`, or
+anything that marks the clock synchronised again, could still make
+one. To rule out every runtime clock write, remove the EC-backed
+clock devices on the kernel command line. Put this in a file of your
+own, such as `/etc/default/grub.d/zz-no-hardware-clock.cfg`:
+
+```
+GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT initcall_blacklist=efi_rtc_driver_init modprobe.blacklist=acpi_tad"
+```
+
+Then run `sudo update-grub` and reboot. NVIDIA's own
+`initcall_blacklist=` stays where it is, in a file its package owns;
+the kernel adds yours to the same list. This drop-in is separate from
+the explicit `GRUB_DEFAULT` pin in `docs/HARDENING.md`; the two do
+not conflict.
+
+Block both devices. If only the UEFI clock goes, the ACPI one takes
+its place as rtc0 and inherits the kernel's writes.
+
+Afterwards `ls /dev/rtc*` finds nothing. The machine starts from
+systemd's saved timestamp and chrony corrects it within about five
+seconds. efibootmgr, Secure Boot and MOK, fwupd, and ordinary
+reboots all work as before.
+
+**Skip layer 2 on a node with no route to an NTP server**: there,
+the hardware clock is the only thing that carries its time across a
+power cut.
+
+### Is this node latched? Three quick checks
+
+1. **GPU clock under load.** A one-second matrix multiply should
+   lift `clocks.gr` in `nvidia-smi` above 2,000 MHz. A latched node
+   stays near 611 MHz.
+2. **Hardware clock.** Read `/sys/class/rtc/rtc0/since_epoch` twice,
+   a few seconds apart. If the number has not moved, the EC has
+   stopped. (Only where an RTC device still exists; after layer 2
+   there is none, by design.)
+3. **Fans**, on firmware with ACPI fans:
+   `cat /sys/bus/acpi/devices/PNP0C0B:00/fan_speed_rpm` should be
+   above 0.
+
+`deploy/health-check.sh` runs all three (plus the layer-1 state
+checks) read-only across a cluster.
+
+### Recovery from a latch
+
+Shut down, remove AC power for 1 to 5 minutes, power on. Then apply
+the fix (layer 1 at minimum), or the next NTP sync rolls the dice
+again.
+
+### Why the standard does not install a fan tool
+
+Owen's `dgx-spark-fan-control` driver talks to the same mailbox with
+a guard (never send while a transaction is pending, unlock a stale
+idle mailbox, never replay a timed-out write), and its incident logs
+are what identified the clock write as the trigger. It is credited
+in `CREDITS.md` as the forensic instrument. The standard's fix is at
+the time-sync layer, which removes the trigger for every node
+whether or not it runs any fan tool; the README's thermals position
+(no fan tool in the standard) is unchanged.
+
+### For the firmware owners
+
+The host-side fix is a workaround. The real one belongs in firmware:
+put UEFI runtime SetTime()/GetTime() and the FF-A route to the EC
+behind one lock, or have each wait while the mailbox shows a
+transaction pending; and make the EC tolerate overlapping mailbox
+traffic so its publishing tasks cannot be stalled by it. Owen's
+notes name the EC image paths to look at (see the recovery doc and
+`dgx-spark-power-control`). This is independent work, not affiliated
+with NVIDIA.
+
+## 6. Per-node verification checklist
+
+After the reboot, on the updated node, in order:
+
+1. `uname -r` and `getconf PAGESIZE` match the target kernel and
+   65536; the kernel is uniform with the nodes already rolled.
+2. Driver version matches the matrix; `nvidia-smi` healthy.
+3. `GRUB_DEFAULT` still names the explicit target entry (never
+   `saved`), and the generated `grub.cfg` default agrees
+   (`deploy/apply-grub-default.sh --check`, `docs/HARDENING.md`).
+4. `/proc/cmdline` carries `kho=off`.
+5. Cap services active (`gb10-clock-cap`, `gb10-cpu-cap`); GPU lock
+   verified under load (BF16 GEMM pins SM at ~2190 MHz).
+6. Hardening state intact: sysctls at 0, nftables table present,
+   `nftables` service enabled (`docs/HARDENING.md`).
+7. Firmware readback: `fwupdmgr get-devices` versions match the
+   snapshot deltas the update claimed. A staged update is not an
+   applied update.
+8. Time-sync state: section 5 checks pass (chrony leap Normal,
+   `STA_UNSYNC=True`, latch checks clean).
+9. Fabric (cluster nodes): both twins ACTIVE, jumbo ping clean,
+   full-mesh ping zero failures (`docs/QUAD-STACK.md`).
+10. Serving: `:8000` health on the head; the node rejoins the ring;
+    inference re-run (section 3) within noise of the baseline.
+11. Headless state intact: `multi-user.target`, no display manager.
+
+Only when all eleven pass does the version move in
+`docs/VERSION-MATRIX.md` from pending to applied, with this date.
+
+## 7. Rollback
+
+- **Kernel:** re-pin the GRUB default to the retained previous
+  kernel's explicit entry and reboot (`docs/HARDENING.md`). Nothing
+  else changes. Never roll forward into a forbidden kernel to escape
+  a bad state.
+- **Packages:** a torn pairing from an off-path update is recovered
+  by re-running the official path (dist-upgrade plus fwupd), not by
+  hand-pinning individual driver packages.
+- **Time sync:** layer 1 rolls back by restoring the `rtcsync` line
+  and the previous time daemon (not recommended: it re-arms the
+  latch). Layer 2 rolls back by removing the grub.d file,
+  `update-grub`, and a reboot.
+- **Firmware cannot roll back.** fwupd firmware updates on this
+  platform are one-way. The compensating controls are the pre-update
+  snapshot (section 1), the canary order, and never flashing on
+  unstable AC.
+- **MOK re-enrollment** (if a cycle touches the memory-saver DKMS
+  module) is a console step by design; there is no SSH path
+  (`docs/HARDENING.md`).
