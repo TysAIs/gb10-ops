@@ -76,6 +76,11 @@ scan "mac"    fail '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}'
 scan "email"  fail '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
 scan "serial" fail '\bSN[0-9]{8,}\b'
 
+# --- FAIL: key material and phone numbers. (These two checks come
+# from the scan's earlier form; the two-tier rewrite kept them.)
+scan "key-material" fail 'BEGIN ([A-Z]+ )?PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}'
+scan "phone"        fail '\+1[-. ][0-9]{3}[-. ][0-9]{3}[-. ][0-9]{4}'
+
 # --- FAIL: home paths with a real (non-placeholder) user. Documented
 # placeholders (gb10, user, you, nodeN) are filtered out of the hits.
 HOMEHITS=$(cd "$ROOT" && grep -noIE '/(home|Users)/[A-Za-z0-9._-]+' $FILES 2>/dev/null \
@@ -106,6 +111,16 @@ if [ -n "${PURITY_DENYLIST:-}" ]; then
         echo "purity-scan: PURITY_DENYLIST=$PURITY_DENYLIST is not readable" >&2
         exit 2
     fi
+fi
+
+# --- ADVISORY: author identities in git history. Reported, never
+# counted, never fails: rewriting history is an owner decision, not
+# a scan's. (Also from the scan's earlier form.)
+if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "history author identities (advisory, non-noreply only):"
+    git -C "$ROOT" log --all --format='%an <%ae>' 2>/dev/null | sort -u \
+        | grep -vE 'users\.noreply\.github\.com|noreply@github\.com' \
+        | sed 's/^/  /' || true
 fi
 
 if [ "$FAIL" -eq 1 ]; then
