@@ -2,18 +2,26 @@
 
 Apply identically on every GB10 node. Verify after each step.
 
-## Kernel: the 7.0.0-1019-nvidia-64k qualified baseline (Nov 2026)
+## Kernel: the 7.0.0-1027-nvidia-64k baseline (Dec 2026)
 
-The standard kernel is `7.0.0-1019-nvidia-64k` on DGX OS 7.6, on ALL
-nodes: 64 KiB pages (`getconf PAGESIZE` = 65536), driver 580.178.04,
-`kho=off` on the command line as shipped by DGX OS packaging. This is
-the qualified baseline for the current serving profile: it was
-deployed as a uniform set and verified per node (kernel, page size,
-swap, caps, fabric) in Nov 2026.
+The standard kernel is `7.0.0-1027-nvidia-64k` on DGX OS 7.6, on ALL
+nodes: 64 KiB pages (`getconf PAGESIZE` = 65536), driver 580.196.07
+(the paired stack: the kernel module packages pin the driver
+exactly), `kho=off` on the command line as shipped by DGX OS
+packaging. It was deployed as a uniform set and verified per node
+(kernel, page size, caps, fabric, before/after inference pair) on
+2026-12-05; `docs/VERSION-MATRIX.md` is the version record and
+`docs/UPDATE-CYCLE.md` carries the cycle record. The Nov 2026
+baseline it replaced was `7.0.0-1019-nvidia-64k` with driver
+580.178.04, deployed and verified the same way.
 
-- `6.17.0-1032-nvidia` stays installed on every node as the
-  known-good rollback. Kernel rollback = re-pin the GRUB default to
-  its explicit entry and reboot; nothing else changes.
+- `6.17.0-1032-nvidia` stays installed on every node as a fallback
+  image, and the 1019 image stays installed too. Kernel rollback is
+  **not** a bare re-pin since the Dec 2026 cycle: the old kernels'
+  NVIDIA module packages were removed by the driver pairing
+  constraint, so a rollback reinstalls them and the 580.178.04
+  driver suite from the archive first, then re-pins
+  (`docs/UPDATE-CYCLE.md` section 7).
 - Do **NOT** take `7.0.0-1024`: idle resets, freezes, and bootloops
   reported, and it carries no qualification. Never boot it.
 - Historical note: the stock `7.0.0-1019` 4 KiB kernel carried
@@ -29,7 +37,7 @@ swap, caps, fabric) in Nov 2026.
   default explicitly:
 
 ```bash
-uname -r        # expect 7.0.0-1019-nvidia-64k
+uname -r        # expect 7.0.0-1027-nvidia-64k
 getconf PAGESIZE  # expect 65536
 # Boot default: the explicit -64k entry, never "saved". Do not hand-edit;
 # the script writes /etc/default/grub and regenerates grub.cfg safely.
@@ -132,17 +140,24 @@ Two traps cost real time here:
 ## CVE-2026-98432 mitigations (the makeshift protections)
 
 CVE-2026-98432 is a remote code execution bug in IPv4 TCP option
-handling. It is **unpatched on every GB10 kernel**, and the 6.17 line
-is end-of-life, so no kernel update fixes it today. Until a future
-kernel carries the fix, configuration mitigations are the answer.
+handling.
 
-**Update 2026-12-05:** kernel `7.0.0-1025-nvidia-64k` carries the
-fix and is in qualification on the reference cluster (canary order,
-before/after inference pair per `docs/UPDATE-CYCLE.md`). Until it is
-applied and verified, the mitigations below stand unchanged, and
-`docs/VERSION-MATRIX.md` is the record of which state each component
-is in. The piece-by-piece keep/revert guidance below applies when
-1025 lands.
+**Update 2026-12-05: the fix is applied on the reference cluster.**
+The cycle was planned against kernel `7.0.0-1025-nvidia-64k`, but
+the HWE meta target had moved to `7.0.0-1027-nvidia-64k` — the
+cumulative rollup on the same series, which carries the 1025 fix —
+by the time it executed, and 1027 is what landed: applied and
+verified on all four nodes 2026-12-05 (canary order, before/after
+inference pair per `docs/UPDATE-CYCLE.md`). One honest caveat: the
+per-image changelogs on the nodes carry no CVE text, so the fix's
+presence in 1027 rests on Ubuntu's cumulative-series property
+(security fixes are never dropped within a series), not on a
+changelog line read back from a node. The mitigations below
+**stand as defense in depth**; a patched kernel is not a reason to
+revert them. The piece-by-piece keep/revert guidance below is the
+standing policy for judging them at future kernel moves, and
+`docs/VERSION-MATRIX.md` is the record of which state each
+component is in.
 Apply them identically on every node, on any kernel. GB10 nodes
 should be LAN/tailnet-only (not internet-exposed), so treat this as
 cheap insurance, not an emergency.
@@ -197,10 +212,10 @@ systemctl is-enabled nftables                        # enabled: the table return
 # Then confirm SSH / tailnet / RDMA still work.
 ```
 
-### After a future kernel update: what to revert, what to keep
+### After a kernel update: what to revert, what to keep
 
-When a newer kernel is eventually adopted (see the kernel section
-above), do not bulk-revert these. Go piece by piece:
+When a newer kernel is adopted (as 1027 was in Dec 2026), do not
+bulk-revert these. Go piece by piece:
 
 - **Keep the nftables drop.** It costs nothing and stays useful as
   defense in depth even on a patched kernel.
@@ -231,5 +246,5 @@ the fixes.
 - GPU clock lock 2200 MHz (`deploy/apply-2200.sh`,
   `gb10-clock-cap.service`); CPU cap 2808 MHz (`deploy/apply-2808.sh`,
   `gb10-cpu-cap.service`).
-- Kernel: `7.0.0-1019-nvidia-64k` qualified baseline (above);
+- Kernel: `7.0.0-1027-nvidia-64k` baseline (above);
   display modeset off via the OEM override package (above).

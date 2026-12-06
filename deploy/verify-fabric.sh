@@ -50,7 +50,7 @@ kv() { echo "$1=$2"; }
 for nd in enp1s0f1np1 enP2p1s0f1np1; do
     kv "speed_$nd" "$(ethtool "$nd" 2>/dev/null | awk -F': ' '/Speed:/{print $2}' | tr -d ' ')"
 done
-kv rdma "$(rdma link 2>/dev/null | grep -oE '(rocep1s0f1|roceP2p1s0f1)/1: state [A-Z_]+' | tr '\n' ';')"
+kv rdma "$(rdma link 2>/dev/null | grep -oE '(rocep1s0f1|roceP2p1s0f1)/1 state [A-Z_]+' | tr '\n' ';')"
 # RoCE v2 IPv4 GIDs per port: count and indexes. The kernel GID table
 # is the record; a pinned NCCL_IB_GID_INDEX must still point at the
 # RoCE v2 IPv4 entry after any link flap (spark-ds41f doctor check).
@@ -65,7 +65,7 @@ for dev in rocep1s0f1 roceP2p1s0f1; do
             case "$t" in
                 *"RoCE v2"*)
                     case "$v" in
-                        *ffff:*.*.*.*) count=$((count+1)); idxs="$idxs $n" ;;
+                        *ffff:*.*.*.*|*:ffff:[0-9a-fA-F]*:[0-9a-fA-F]*) count=$((count+1)); idxs="$idxs $n" ;;
                     esac
                     ;;
             esac
@@ -98,7 +98,7 @@ for host in "${HOSTS[@]}"; do
     done
     echo "   rdma: $(get rdma)"
     case "$(get rdma)" in
-        *"rocep1s0f1/1: state ACTIVE"*"roceP2p1s0f1/1: state ACTIVE"*) ;;
+        *"rocep1s0f1/1 state ACTIVE"*"roceP2p1s0f1/1 state ACTIVE"*) ;;
         *) echo "   FINDING: both RDMA twins are not ACTIVE"; FINDINGS=1 ;;
     esac
     for dev in rocep1s0f1 roceP2p1s0f1; do

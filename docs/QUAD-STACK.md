@@ -129,11 +129,15 @@ match them. A cable that fails in one cage may train fine in another.
 
 ## Node standard on every fabric node
 
-- Kernel: the qualified baseline `7.0.0-1019-nvidia-64k` (64 KiB pages,
-  `getconf PAGESIZE` = 65536), identical on all nodes, with
-  `6.17.0-1032-nvidia` installed everywhere as the shared rollback
-  (`docs/HARDENING.md`). Mixed kernels or page sizes between nodes
-  invalidate NCCL/RoCE results — that is an error state, not a variant.
+- Kernel: the qualified baseline `7.0.0-1027-nvidia-64k` (64 KiB pages,
+  `getconf PAGESIZE` = 65536), identical on all nodes, with the paired
+  driver 580.196.07 (the kernel module packages pin the driver
+  exactly; `docs/VERSION-MATRIX.md`). `6.17.0-1032-nvidia` stays
+  installed everywhere as a fallback image; a rollback to the previous
+  baseline needs its module packages and driver suite reinstalled
+  first (`docs/UPDATE-CYCLE.md` section 7). Mixed kernels or page
+  sizes between nodes invalidate NCCL/RoCE results — that is an error
+  state, not a variant.
 - GPU cap 2200 MHz (`gb10-clock-cap.service`) and CPU cap 2808 MHz
   (`gb10-cpu-cap.service`). `clocks.max` still reads 3003 under the GPU
   lock; verify under load (BF16 GEMM pins SM at ~2190 MHz).

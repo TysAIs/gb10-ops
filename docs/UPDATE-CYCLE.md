@@ -3,8 +3,9 @@
 How a GB10 node (or cluster) takes an OS, kernel, driver, or firmware
 update under this standard, and how the result is proven before the
 next node is touched. Written for the Dec 2026 cycle (DGX OS 7.6.0,
-kernel 7.0.0-1025 qualification, EC latch fix); the procedure is the
-standing one for every later cycle.
+the kernel move to 7.0.0-1027, EC latch fix); the procedure is the
+standing one for every later cycle. The Dec 2026 cycle's own record
+is the appendix at the end of this file.
 
 Rules that govern the whole cycle:
 
@@ -66,10 +67,11 @@ Stop the cycle if any of these fail on any node:
   (breaks the ConnectX-7; `docs/HARDENING.md`).
 - The target kernel is in the forbidden set (`docs/VERSION-MATRIX.md`;
   7.0.0-1024 in any form: idle resets and bootloops, no qualification).
-- A kernel move to 7.0.0-1025 does not include
-  `nvidia-spark-initcall-bl` 1.0-2 in the same update set. Without it,
-  measured RDMA latency rises (2.50 µs to 3.35 µs class); with it, the
-  latency is restored even headless.
+- A kernel move does not include `nvidia-spark-initcall-bl` 1.0-2
+  in the same update set. Without it, measured RDMA latency rises
+  (2.50 µs to 3.35 µs class); with it, the latency is restored even
+  headless. (In the Dec 2026 cycle it landed 1.0-1 to 1.0-2 with the
+  kernel, as required.)
 - The previous kernel stays installed and its explicit GRUB entry
   stays selectable (the rollback target, section 4).
 - `docs/VERSION-MATRIX.md` records no firmware hold on this node.
@@ -97,8 +99,8 @@ uvx llama-benchy \
 - Baseline on the current stack before the canary changes.
 - Re-run after the canary's reboot, and after each following node.
 - Compare pp (prefill, clock-sensitive), tg (decode), and e2e_ttft.
-  Kernel 7.0.0-1025 has no published inference timings; the baseline
-  pair is the only evidence that counts.
+  A new kernel generally has no published inference timings; the
+  baseline pair is the only evidence that counts.
 - Also re-check RoCE latency after a kernel move (the 7.6.0 update's
   `iommu.passthrough=0` change is a plausible fabric cost): both twins
   ACTIVE, jumbo ping clean, `ib_write_bw` at the healthy reference in
@@ -130,6 +132,16 @@ sudo reboot                      # only with approval, only when staged
 
 Then the verification checklist (section 6) on that node, then the
 inference re-run (section 3), then the next node.
+
+A scoped variant of the package step is legitimate: when the pending
+set carries hundreds of unrelated packages, install the kernel meta
+set (the HWE meta packages plus the explicit flavor packages) with
+dist-upgrade-grade resolution instead of the full dist-upgrade, so
+the stack moves and nothing else does. The Dec 2026 cycle did
+exactly this (appendix): 20 upgraded, 12 newly installed, 3 removed
+per node, the removals being the old kernels' NVIDIA module packages
+(see the rollback note in section 7 before assuming that is
+reversible by a re-pin).
 
 ## 5. Time sync: the EC latch fix (Christopher Owen)
 
@@ -192,7 +204,11 @@ one). Commenting out `rtcsync` stops chrony from telling the kernel
 the clock is synchronised, so the kernel never writes the hardware
 clock. The system clock still follows NTP, to under a millisecond.
 spark-ds41f ships the same three steps as
-`sudo scripts/configure-time-sync`, with a result check.
+`sudo scripts/configure-time-sync`, with a result check. Check the
+deployed tree first: the reference cluster's spark-ds41f 1126
+checkout (Dec 2026) does not contain that script, so the manual
+steps above were applied there. Either route is the standard;
+verify the result the same way.
 
 Verify (this is the check that matters):
 
@@ -324,9 +340,20 @@ Only when all eleven pass does the version move in
 ## 7. Rollback
 
 - **Kernel:** re-pin the GRUB default to the retained previous
-  kernel's explicit entry and reboot (`docs/HARDENING.md`). Nothing
-  else changes. Never roll forward into a forbidden kernel to escape
-  a bad state.
+  kernel's explicit entry and reboot (`docs/HARDENING.md`) — but
+  check the driver pairing first. Since the Dec 2026 cycle, a bare
+  re-pin is **not** a working rollback: the old kernels' NVIDIA
+  module packages were removed by the pairing constraint (every
+  post-1019 kernel's module package pins `nvidia-kernel-common-580`
+  to exactly 580.196.07; the 1019 modules pin exactly 580.178.04;
+  the two generations cannot coexist on one node). A true rollback
+  is: reinstall the previous kernel's module packages and the
+  previous driver suite from the archive (both remain available),
+  then re-pin GRUB to that kernel's explicit entry and reboot. The
+  old kernel images themselves stay installed and bootable
+  throughout, but they have no GPU modules until the packages are
+  restored. Never roll forward into a forbidden kernel to escape a
+  bad state.
 - **Packages:** a torn pairing from an off-path update is recovered
   by re-running the official path (dist-upgrade plus fwupd), not by
   hand-pinning individual driver packages.
@@ -341,3 +368,190 @@ Only when all eleven pass does the version move in
 - **MOK re-enrollment** (if a cycle touches the memory-saver DKMS
   module) is a console step by design; there is no SSH path
   (`docs/HARDENING.md`).
+
+## Appendix: Dec 2026 cycle record (2026-12-05)
+
+The first full run of this runbook, on the reference cluster (two
+NVIDIA units, two Acer units, one TP4 serving ring). Node labels in
+the outputs below are the repo's placeholders (node1/node2 are the
+NVIDIA units, node3/node4 the Acer units; twin IPs are shown in the
+documentation ranges, twin A as 192.0.2.11 to 192.0.2.14, twin B as
+198.51.100.11 to 198.51.100.14); everything else is the scripts'
+real output.
+
+### What landed
+
+- **No node was latched before the fix.** On all four: the RTC read
+  advanced exactly with wall time, fans read 2,142 to 2,200 RPM
+  where the ACPI file exists (the Acer units expose none), and GPU
+  clocks under live load were 2,177 to 2,190 MHz. No AC pull was
+  needed anywhere.
+- **Layer 1** on all four (manual steps; the deployed 1126 tree has
+  no `scripts/configure-time-sync`): chrony installed,
+  systemd-timesyncd removed, `rtcsync` commented out. Verified per
+  node: chrony tracking a real source, Leap status Normal, offsets
+  under 70 µs, `STA_UNSYNC=True`.
+- **Layer 2** on all four: `zz-no-hardware-clock.cfg` in place,
+  reboot, `/dev/rtc*` absent, both blacklists live in
+  `/proc/cmdline` alongside `kho=off`.
+- **Kernel 7.0.0-1019 to 7.0.0-1027** (the HWE meta target had moved
+  past 1025; see the matrix), **driver 580.178.04 to 580.196.07**
+  (forced by the module pinning, section 7), `nvidia-spark-initcall-bl`
+  1.0-1 to 1.0-2. Kernel 1024 appears in no transaction.
+- The CVE-2026-99284 mitigation (`user.max_user_namespaces=0`) was
+  already live and persistent on all four before the cycle;
+  re-verified after every reboot.
+- **Serving end state:** spark-ds41f 1126 on all four, `:8000`
+  health 200 on the head, real completions answering,
+  `bin/spark doctor --live` verdict "configuration OK; live cluster
+  matches" (its warnings still name the recipe's qualified 1019 /
+  580.178.04 pair; the fleet runs ahead of that pair by operator
+  decision), steady memguards active on all four.
+
+### Inference pair (section 3 method)
+
+llama-benchy, pp 2048 / tg 128, exact-tg, 3 runs, latency-mode
+generation, against the head endpoint, model
+`deepseek-v4.1-flash`, GPU cap 2200 MHz, GPU clock about 2,190 MHz
+under load. Baseline on 1019 / 580.178.04; final on the uniform
+1027 / 580.196.07 stack:
+
+| Metric | Baseline | Final uniform stack (3 runs) |
+|---|---|---|
+| pp2048 t/s | 4712.76 ± 58.90 | 4629.29 ± 110.66 / 4511.24 ± 352.81 / 4668.67 ± 150.23 |
+| tg128 t/s | 77.62 ± 1.39 | 80.66 ± 1.95 / 73.67 ± 4.66 / 78.36 ± 3.64 |
+| e2e_ttft ms | 499.36 ± 7.24 | 496.74 ± 4.56 / 494.61 ± 26.68 / 485.51 ± 6.93 |
+| avg generation latency ms | 96.57 | 94.24 / 94.34 / 95.74 |
+
+Reading: the tg128 mean across the final runs is 77.6 t/s,
+identical to baseline; pp2048 is about 2 percent under with all
+error bars overlapping; ttft and latency are slightly better. **No
+performance loss.** Two disturbed measurements, recorded so nobody
+re-derives them: the first bench after the canary relaunch read
+tg128 65.75 ± 11.80 and was warm-up noise (clean re-runs minutes
+later: 80.37, 80.14); and in the mixed 2-new / 2-old state mid-roll,
+tg128 fell to 48.60 to 50.29 while pp2048 held at baseline. The dip
+is a mixed kernel/driver ring effect: **judge only the uniform end
+state.**
+
+### Health check: first real run (`deploy/health-check.sh`, 2026-12-05)
+
+Exit 1 (FINDINGS). The latch and time-sync state is clean on every
+node (chrony active, rtcsync clear, `STA_UNSYNC=True`, RTC absent);
+the two findings are the fragmentation and snapd notes below.
+`serving8000=000` on node2 to node4 is expected: only the head has
+a local HTTP listener.
+
+```
+== node1
+   kernel=7.0.0-1027-nvidia-64k pagesize=65536 driver=580.196.07 os=24.04 dgx=DGX_NAME="DGX Spark" ec=Minimum
+   grub_default=Advanced options for DGX OS GNU/Linux>DGX OS GNU/Linux, with Linux 6.17.0-1032-nvidia kho=off caps gpu=active cpu=active target=multi-user.target
+   hardening userns=0 mptcp=0 nft=present rdma_active=2 serving8000=200
+   time chrony=active timesyncd=inactive leap=Normal rtcsync=clear sta_unsync=True rtc=absent rtc_devs=0 fan_rpm=2168
+   host sb=enabled governor=performance thp=never mem_avail_kb=14021120 buddy_share=47% root_used=55% nvme_wear=0 bloat=none wifi=disabled
+   gpu clock=2190MHz util=0% power=9.04W
+   FINDING: memory fragmentation: the largest buddy block holds 47% of free pages (kernel reads run slower; a reboot restores it, but this alone is not a reason to reboot a serving node)
+== node2
+   kernel=7.0.0-1027-nvidia-64k pagesize=65536 driver=580.196.07 os=24.04 dgx=DGX_NAME="DGX Spark" ec=unknown
+   grub_default=Advanced options for DGX OS GNU/Linux>DGX OS GNU/Linux, with Linux 6.17.0-1032-nvidia kho=off caps gpu=active cpu=active target=multi-user.target
+   hardening userns=0 mptcp=0 nft=present rdma_active=2 serving8000=000
+   time chrony=active timesyncd=inactive leap=Normal rtcsync=clear sta_unsync=True rtc=absent rtc_devs=0 fan_rpm=2192
+   host sb=enabled governor=performance thp=never mem_avail_kb=15886912 buddy_share=70% root_used=39% nvme_wear=0 bloat= snapd wifi=enabled
+   gpu clock=2190MHz util=0% power=10.51W
+   FINDING: desktop services active on a headless node: snapd (doctor bloat check, spark-ds41f docs/doctor.md)
+== node3
+   kernel=7.0.0-1027-nvidia-64k pagesize=65536 driver=580.196.07 os=24.04 dgx=DGX_NAME="DGX Spark" ec=unknown
+   grub_default=Advanced options for DGX OS GNU/Linux>DGX OS GNU/Linux, with Linux 6.17.0-1032-nvidia kho=off caps gpu=active cpu=active target=multi-user.target
+   hardening userns=0 mptcp=0 nft=present rdma_active=2 serving8000=000
+   time chrony=active timesyncd=inactive leap=Normal rtcsync=clear sta_unsync=True rtc=absent rtc_devs=0 fan_rpm=n/a
+   host sb=enabled governor=performance thp=never mem_avail_kb=15866496 buddy_share=70% root_used=74% nvme_wear=0 bloat=none wifi=enabled
+   gpu clock=2184MHz util=0% power=8.98W
+== node4
+   kernel=7.0.0-1027-nvidia-64k pagesize=65536 driver=580.196.07 os=24.04 dgx=DGX_NAME="DGX Spark" ec=unknown
+   grub_default=Advanced options for DGX OS GNU/Linux>DGX OS GNU/Linux, with Linux 6.17.0-1032-nvidia kho=off caps gpu=active cpu=active target=multi-user.target
+   hardening userns=0 mptcp=0 nft=present rdma_active=2 serving8000=000
+   time chrony=active timesyncd=inactive leap=Normal rtcsync=clear sta_unsync=True rtc=absent rtc_devs=0 fan_rpm=n/a
+   host sb=enabled governor=performance thp=never mem_avail_kb=15820800 buddy_share=70% root_used=74% nvme_wear=0 bloat=none wifi=enabled
+   gpu clock=2177MHz util=96% power=19.80W
+verdict FINDINGS (see above)
+```
+
+Findings and notes from this run:
+
+- node1 buddy share 47%: the fragmentation accumulated over the
+  cycle's many engine restarts (Owen's per-restart effect). Not a
+  reboot reason on its own; it is the number to watch.
+- node2 runs snapd on a headless node. Cosmetic drift against the
+  doctor bloat check; recorded, not yet removed.
+- The `grub_default` line reads `/etc/default/grub`, which still
+  names the 1032 entry on all four; the effective default is the
+  trial drop-in's 1027 entry (matrix, GRUB row). The check's
+  not-`saved` test passes; a future check revision should read the
+  effective default instead.
+- The fwupd EC readback is unreliable (a parse artifact on node1,
+  unknown elsewhere). EC versions in the matrix rest on the
+  inventory readback, not on this probe.
+- Wi-Fi reads enabled on node2 to node4 and disabled on node1. Per
+  `docs/HARDENING.md` radio discipline this is a recorded site
+  choice (backup management path), reported without judgment.
+
+### Fabric verify: first real run (`deploy/verify-fabric.sh`, 2026-12-05)
+
+The script's first run reported both RDMA twins not ACTIVE and
+zero IPv4 RoCE v2 GIDs on every node. Both were script pattern
+bugs, not fabric state: the `rdma link` pattern expected a colon
+the tool does not print (`/1: state` for `/1 state`), and the GID
+matcher expected the IPv4-mapped GID in dotted form while sysfs
+prints hex form. Direct readback showed both twins ACTIVE and
+exactly one IPv4 RoCE v2 GID per port, at index 3 on every port.
+The two patterns are fixed in the same commit series as this
+appendix; the corrected run:
+
+```
+== node1
+   link enp1s0f1np1 speed=200000Mb/s
+   link enP2p1s0f1np1 speed=200000Mb/s
+   rdma: rocep1s0f1/1 state ACTIVE;roceP2p1s0f1/1 state ACTIVE;
+   gids rocep1s0f1 ipv4-rocev2=1 indexes: 3
+   gids roceP2p1s0f1 ipv4-rocev2=1 indexes: 3
+   jumbo mesh: all 8 twin IPs clean from node1
+== node2
+   link enp1s0f1np1 speed=200000Mb/s
+   link enP2p1s0f1np1 speed=200000Mb/s
+   rdma: rocep1s0f1/1 state ACTIVE;roceP2p1s0f1/1 state ACTIVE;
+   gids rocep1s0f1 ipv4-rocev2=1 indexes: 3
+   gids roceP2p1s0f1 ipv4-rocev2=1 indexes: 3
+   jumbo mesh: all 8 twin IPs clean from node2
+== node3
+   link enp1s0f1np1 speed=200000Mb/s
+   link enP2p1s0f1np1 speed=200000Mb/s
+   rdma: rocep1s0f1/1 state ACTIVE;roceP2p1s0f1/1 state ACTIVE;
+   gids rocep1s0f1 ipv4-rocev2=1 indexes: 3
+   gids roceP2p1s0f1 ipv4-rocev2=1 indexes: 3
+   jumbo mesh: all 8 twin IPs clean from node3
+== node4
+   link enp1s0f1np1 speed=200000Mb/s
+   link enP2p1s0f1np1 speed=200000Mb/s
+   rdma: rocep1s0f1/1 state ACTIVE;roceP2p1s0f1/1 state ACTIVE;
+   gids rocep1s0f1 ipv4-rocev2=1 indexes: 3
+   gids roceP2p1s0f1 ipv4-rocev2=1 indexes: 3
+   jumbo mesh: all 8 twin IPs clean from node4
+note: bandwidth not measured (set IB_WRITE_BW=1 for the ib_write_bw reference procedure).
+verdict FABRIC OK
+```
+
+`NCCL_IB_GID_INDEX` belongs at 3 on this cluster. Bandwidth was
+not measured in this run (the opt-in `ib_write_bw` step was not
+run); link, state, GID, and jumbo mesh are the verified set.
+
+### Incidents during the cycle
+
+The recipe's startup memguard (5 GiB MemAvailable floor during
+engine load) killed the just-launched container three times across
+the roll: memory fragmentation from the day's many engine restarts
+had narrowed the load transient's margin on whichever node had
+restarted most (one miss was 139 MiB). Recovery each time was the
+recipe's own cluster start; the durable cure was the fresh reboot
+each node took anyway in this cycle, after which a single cluster
+start came up clean. Recorded because the next cycle will meet the
+same margin if it restarts the engine repeatedly between reboots.
