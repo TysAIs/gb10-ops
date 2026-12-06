@@ -71,6 +71,20 @@ export NCCL_IB_HCA=rocep1s0f1,roceP2p1s0f1
 
 Both twins must be listed, or traffic uses only half the link.
 
+**Pin the GID index.** Each port must hold exactly one IPv4 RoCE v2
+GID. Pin `NCCL_IB_GID_INDEX` to that GID's index and re-check the
+index after any link flap: a flap can renumber the table, and a
+pinned index then points at the wrong GID. `deploy/verify-fabric.sh`
+reads the count and the index back on every node. (Check:
+spark-ds41f doctor, `CREDITS.md`.)
+
+**No GPU Direct RDMA on GB10.** The unified-memory architecture has
+no peer-memory path: `nvidia-peermem` fails and a NCCL init that
+waits for it hangs silently. NCCL on GB10 runs over DMABUF. A
+peermem failure in the logs is expected platform behaviour, not a
+fabric fault; do not chase it, and do not install DOCA OFED to fix
+it (forbidden, `docs/HARDENING.md`).
+
 ## Verify (every node, in order)
 
 1. **Link:** both twins up at 200G (`ethtool <netdev>` / switch port
@@ -83,6 +97,15 @@ Both twins must be listed, or traffic uses only half the link.
    zero failures.
 5. **Bandwidth:** per-twin `ib_write_bw` ≈ 13.0 GB/s (~104 Gb/s) per
    twin is a healthy reference point.
+6. **NCCL sanity:** a short all-reduce (the serving stack's own
+   check, or nccl-tests `all_reduce_perf`) completes at the expected
+   bus bandwidth for the topology. No benchmark number from a
+   cluster is trusted until this gate passes; a fabric that pings
+   clean and fails NCCL is not verified. (Gate practice: NVIDIA's
+   DGX Spark playbooks run the same validation-plus-NCCL sequence.)
+
+Steps 1 to 4 and the GID readback are automated, read-only, in
+`deploy/verify-fabric.sh`.
 
 ## Troubleshooting: port will not train at 200G, check the hotplug flag
 
@@ -110,10 +133,22 @@ match them. A cable that fails in one cage may train fine in another.
 
 ## Node standard on every fabric node
 
-- Kernel pinned `6.17.0-1032-nvidia`, identical on all nodes
-  (`docs/HARDENING.md`). Mixed kernels invalidate NCCL/RoCE results.
+- Kernel: the qualified baseline `7.0.0-1027-nvidia-64k` (64 KiB pages,
+  `getconf PAGESIZE` = 65536), identical on all nodes, with the paired
+  driver 580.196.07 (the kernel module packages pin the driver
+  exactly; `docs/VERSION-MATRIX.md`). `6.17.0-1032-nvidia` stays
+  installed everywhere as a fallback image; a rollback to the previous
+  baseline needs its module packages and driver suite reinstalled
+  first (`docs/UPDATE-CYCLE.md` section 7). Mixed kernels or page
+  sizes between nodes invalidate NCCL/RoCE results — that is an error
+  state, not a variant.
 - GPU cap 2200 MHz (`gb10-clock-cap.service`) and CPU cap 2808 MHz
   (`gb10-cpu-cap.service`). `clocks.max` still reads 3003 under the GPU
   lock; verify under load (BF16 GEMM pins SM at ~2190 MHz).
 - Headless: `multi-user.target`, display stack off.
+- Time sync: chrony with `rtcsync` disabled, so the kernel never
+  writes the hardware clock. One EC-latched node (near 611 MHz, no
+  throttle reason shown) silently drags the whole ring; the latch
+  checks are part of `deploy/health-check.sh`. Fix and recovery:
+  `docs/UPDATE-CYCLE.md` section 5.
 - Twin MTU 9000, static IPs per the table pattern above.

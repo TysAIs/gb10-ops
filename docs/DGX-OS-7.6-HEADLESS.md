@@ -57,12 +57,16 @@ Details, measurements and the not-adopted items: `docs/MEMORY-RECLAIM.md`.
 ## Kernel on 7.6: the -64k qualified baseline
 
 DGX OS 7.6's qualified kernel for this standard is
-`7.0.0-1019-nvidia-64k` (64 KiB pages), deployed uniformly and
-verified per node in Nov 2026; `6.17.0-1032-nvidia` stays installed
-as the rollback. `7.0.0-1024` remains forbidden (idle resets /
-bootloops, unqualified). The full policy, including why the old
-4 KiB 1019 warnings no longer gate the -64k variant, is in
-`docs/HARDENING.md`.
+`7.0.0-1027-nvidia-64k` (64 KiB pages) with the paired driver
+580.196.07, deployed uniformly and verified per node on
+2026-12-05; it superseded the Nov 2026 `7.0.0-1019-nvidia-64k`
+baseline. `6.17.0-1032-nvidia` stays installed as a fallback image,
+and a rollback to 1019 needs its module packages and the
+580.178.04 driver suite reinstalled first. `7.0.0-1024` remains
+forbidden (idle resets / bootloops, unqualified). The full policy,
+including why the old 4 KiB 1019 warnings no longer gate the -64k
+variant, is in `docs/HARDENING.md`; the version record is
+`docs/VERSION-MATRIX.md`.
 
 7.6's *Dynamic* Display Reserved Memory (automatic carveout shrink)
 is a 7.6 feature; the manual UEFI setting above gets the same

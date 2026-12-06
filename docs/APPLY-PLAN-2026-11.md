@@ -18,6 +18,15 @@ stages it describes, on the maintainer's four-node reference fleet:
   protocol in `docs/ENGINE-CONSUMPTION-DESIGN.md`. It is 0 usable tokens
   today.
 
+**Update 2026-12-05:** the Dec 2026 update cycle has since moved
+the fleet to kernel `7.0.0-1027-nvidia-64k` and driver 580.196.07
+(`docs/UPDATE-CYCLE.md`). The stage 1 and stage 2 records below
+stand as the 2026-11-16 record, but stage 2's validation basis
+(driver `580.178.04`, kernel `7.0.0-1019-nvidia-64k`) no longer
+matches the running stack: the carveout gate now blocks on the
+unvalidated driver, and the daemon lends nothing until it is
+revalidated. See the dated note in `docs/DISPLAY-CARVEOUT.md`.
+
 Nothing outside stages 1 and 2 was changed: no engine, no recipe, no
 container, no kernel, no firmware, no reboot. The procedure for any node
 count, including the rollback, is `AGENT-APPLY.md`; this document is the
