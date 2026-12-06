@@ -37,11 +37,11 @@ What is running (read-only, 2026-11-16):
 
 | Fact | Value | Source |
 |---|---|---|
-| Container image | `spark-ds41f:candidate-55`, running, `RestartCount=0` | `docker inspect` on the head node |
+| Container image | the serving recipe's pinned candidate build, running, `RestartCount=0` (internal image tags are not recorded in this repo) | `docker inspect` on the head node |
 | Base image | `vllm/vllm-openai:nightly-af1c01499…` (= vLLM 0.29.1rc1.dev187) | image label `ai.vllm.image.tag` |
-| vLLM source | local-inference-lab `integration/karmic-kraken-beta` `19f2c20e`, patch head `d6d4319e`, tree `8aaae3df` | image labels |
+| vLLM source | a local integration branch, 641 patches over upstream; exact commit ids are in the image labels and are not recorded here | image labels |
 | CUDA | 13.5.37 | image label |
-| Recipe checkout | `8ac8b465` (2026-11-14, local), `config/cluster.json` modified locally | `git log`/`git status` on the head node |
+| Recipe checkout | a local checkout (2026-11-14), `config/cluster.json` modified locally | `git log`/`git status` on the head node |
 | KV budget | 11,274,289,152 B (10.5 GiB) per rank, explicit `--kv-cache-memory-bytes` | live engine startup log |
 | KV capacity | 11,547,894 tokens per rank (976.3 B/token), `max_model_len` 1,048,576, `max_num_seqs` 32 | live engine startup log |
 | Attention | TILELANG backend for every serving kernel, sparse MLA KV, dspark speculative decoding (5 drafts) | recipe's own active-settings record |
@@ -52,7 +52,7 @@ three explicitly outside spark-attic's tested matrix.
 
 ## 2. Static check against the deployed source
 
-I read the exact revision the image labels name (`19f2c20e`) and compared what
+I read the exact revision the image labels name and compared what
 the plugin wraps with what is there. This is a source check, not a run; it
 proves the code shape, nothing more.
 
@@ -92,8 +92,8 @@ What static checking cannot settle — the two runtime facts that decide this:
   plugin turns itself off with one log line and the engine is unaffected.
 - **The interception.** Whether the engine's `torch.zeros` is the first one
   inside the wrapped call and exactly the size the plugin computed. It is in
-  the base revision; the deployed tree is patched (`d6d4319e` vs the `19f2c20e`
-  I read). A grep over the 641-patch series finds no patch that changes the
+  the base revision; the deployed tree is patched (its patch head
+  differs from the base revision I read). A grep over the 641-patch series finds no patch that changes the
   parameter lists of the four wrapped functions, allocates the KV cache another
   way, or adds host-resident groups — but that is a grep, not a run, and the
   patched tree is only proved by the in-image preflight (§4.5).

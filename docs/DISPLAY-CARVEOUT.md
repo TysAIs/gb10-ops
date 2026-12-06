@@ -189,6 +189,19 @@ privilege, prints one key/value line per check.
 | another lender | none |
 | verdict | **ELIGIBLE** (one warning: `splash` still on the command line) |
 
+**Update 2026-12-05: that verdict predates the current stack.**
+The Dec 2026 update cycle (`docs/UPDATE-CYCLE.md`) moved all four
+nodes to kernel `7.0.0-1027-nvidia-64k` and driver 580.196.07. The
+kernel is now outside upstream's tested matrix and the driver
+ships a shim but is not node-validated, so the gate today blocks
+on the driver and warns on the kernel: on the running stack,
+atticd would lend nothing until upstream's `attic-update.sh`
+validates the 580.196.07 shim on a node. The daemon remains
+installed (`lent_mib 0`; it lends nothing while unvalidated) and
+stage 3 remains gated, so nothing is consumed either way. This
+note, not the table above, is the current state; revalidation is
+a future-cycle item (`docs/VERSION-MATRIX.md`).
+
 So the *daemon* would lend on our nodes today. Upstream's tested kernel
 matrix covers our kernel, and our driver is the single validated one —
 better than the premise this analysis started from (DGX OS 7.2.3 /

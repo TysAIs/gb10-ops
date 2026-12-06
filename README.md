@@ -93,7 +93,7 @@ may be one node or eight.
 | Hardening (CVE sysctls, nftables) | applied, verified | sysctls and the nftables table read back on all four nodes 2026-12-05. Procedure and expected output: `docs/HARDENING.md` |
 | Time sync (EC latch fix, both layers) | applied, verified | chrony active, `rtcsync` commented, `STA_UNSYNC=True`, RTC devices absent after reboot, both blacklists live in `/proc/cmdline`, all four nodes 2026-12-05. Procedure: `docs/UPDATE-CYCLE.md` section 5 |
 | Fabric (2+ nodes) | applied, verified on the reference fleet | `deploy/verify-fabric.sh` clean run 2026-12-05: both twins ACTIVE at 200G on all four nodes, one IPv4 RoCE v2 GID per port at index 3, jumbo mesh clean. Addresses are site data, shown only as documentation-range examples |
-| Carveout daemon (stage 2) | applied, all four | `attic.service` enabled+active, NRestarts=0; `state ready`, `validated true`, `size_mib 2044`, `lent_mib 0`, 2816 KB RSS, 0.1–0.3 % CPU; the serving container was not restarted (2026-11-16) |
+| Carveout daemon (stage 2) | applied, all four | `attic.service` enabled+active, NRestarts=0; `state ready`, `validated true`, `size_mib 2044`, `lent_mib 0`, 2816 KB RSS, 0.1–0.3 % CPU; the serving container was not restarted (2026-11-16). The Dec 2026 stack move postdates this validation: the gate now blocks on the unvalidated 580.196.07 driver, so the daemon lends nothing until revalidated — dated note in `docs/DISPLAY-CARVEOUT.md` |
 | Engine consumption (stage 3) | **not applied, gated** | zero tokens of the planned capacity are in use. It needs recipe work, a scratch engine and a comparison run: `docs/APPLY-PLAN-2026-11.md` §4 |
 
 Fan control is not a row because there is no fan step: no fan tool is
