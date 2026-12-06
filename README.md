@@ -20,6 +20,8 @@
 | Time sync | chrony with `rtcsync` disabled; no kernel hardware-clock writes (EC latch fix) | `docs/UPDATE-CYCLE.md` | pending verification |
 | Updates | Official path only (Dashboard, or dist-upgrade + fwupd), canary first, inference gate | `docs/UPDATE-CYCLE.md` | runbook 2026-12-05; first cycle pending verification |
 | Version record | Qualified / applied / forbidden per component | `docs/VERSION-MATRIX.md` | 2026-12-05 |
+| Observability | Scheduled read-only health check (exit code is the alert), GB10-correct metrics pattern, power-off flight recorder | `docs/OBSERVABILITY.md`, `deploy/health-check.sh` | guidance 2026-12-05; site adoption pending |
+| Recovery | Tiered: wedge differential, config backup, System Repair before Recovery, Field Diagnostic as the RMA gate | `docs/RECOVERY.md` | guidance 2026-12-05 |
 | Node user | `gb10` (uid 1000) in the examples; use your own name consistently | this file | convention |
 
 **Kernel baseline (updated Nov 2026):** the standard kernel is
@@ -97,6 +99,8 @@ bash deploy/apply-2200.sh gb10@node1 gb10@node2   # GPU cap (SSH user@host); no 
 bash deploy/apply-2808.sh node1 node2         # CPU cap (Tailscale node names, reached as root)
 bash deploy/apply-grub-default.sh --check node1 node2   # boot-default drift report (read-only)
 bash deploy/apply-grub-default.sh node1 node2           # explicit 7.0.0-1019-nvidia-64k GRUB default; no reboot
+bash deploy/health-check.sh node1 node2                 # read-only drift + latch check, all nodes
+FABRIC_IPS="192.0.2.11 192.0.2.12" bash deploy/verify-fabric.sh node1 node2   # read-only fabric verification
 bash deploy/apply-2200.sh --uninstall gb10@node1  # remove GPU cap
 ```
 
@@ -129,7 +133,12 @@ uvx llama-benchy \
 
 Metrics: `tg` tok/s (decode, flat across caps), `pp` tok/s (prefill,
 scales with clock), `e2e_ttft` to first **content** token. See
-`tests/proper-sweep.sh` for a cap sweep. Stress-test power delivery:
+`tests/proper-sweep.sh` for a cap sweep. Every published number
+carries its conditions (cap, GPU clock under load, context,
+concurrency, memory reserve, tool version); for a model served with
+speculative decoding or MTP, use real text prompts, not random
+tokens, or the speculative path is mismeasured. The full recording
+discipline is in `docs/UPDATE-CYCLE.md` section 3. Stress-test power delivery:
 
 ```bash
 git clone --depth 1 https://github.com/hoesing/spark-gpu-throttle-check
@@ -194,15 +203,18 @@ gb10-ops/
 │   ├── apply-2200.sh          # GPU cap → gb10-clock-cap.service
 │   ├── apply-2808.sh          # CPU cap → gb10-cpu-cap.service
 │   ├── apply-grub-default.sh  # explicit GRUB boot default, never "saved"
-│   └── health-check.sh        # read-only drift + EC latch check, all nodes
+│   ├── health-check.sh        # read-only drift + EC latch check, all nodes
+│   └── verify-fabric.sh       # read-only fabric verification (link, RDMA, GIDs, mesh)
 ├── docs/
 │   ├── CPU-TUNING.md          # CPU cap evidence (A/B v2 + burn test)
-│   ├── POWER-DELIVERY.md      # Defect research and methodology
+│   ├── POWER-DELIVERY.md      # Defect research and methodology + 611 MHz differential
 │   ├── HARDENING.md           # Kernel baseline + CVE mitigations
 │   ├── DGX-OS-7.6-HEADLESS.md # Headless standard + DGX OS 7.6 kernel baseline
 │   ├── QUAD-STACK.md          # N-node 200G fabric (any node count)
 │   ├── UPDATE-CYCLE.md        # OS/kernel/driver/firmware update runbook + EC latch fix
 │   ├── VERSION-MATRIX.md      # Qualified / applied / forbidden versions, dated
+│   ├── OBSERVABILITY.md       # Scheduled checks, metrics pattern, flight recorder
+│   ├── RECOVERY.md            # Tiered recovery: wedge, backup, Repair, Recovery, RMA gate
 │   └── DEEPSEEK-PLANNING.md   # Serving-recipe notes (not the standard)
 └── tests/
     ├── proper-sweep.sh        # llama-benchy clock-cap sweep

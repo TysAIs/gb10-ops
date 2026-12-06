@@ -67,6 +67,20 @@ export NCCL_IB_HCA=rocep1s0f1,roceP2p1s0f1
 
 Both twins must be listed, or traffic uses only half the link.
 
+**Pin the GID index.** Each port must hold exactly one IPv4 RoCE v2
+GID. Pin `NCCL_IB_GID_INDEX` to that GID's index and re-check the
+index after any link flap: a flap can renumber the table, and a
+pinned index then points at the wrong GID. `deploy/verify-fabric.sh`
+reads the count and the index back on every node. (Check:
+spark-ds41f doctor, `CREDITS.md`.)
+
+**No GPU Direct RDMA on GB10.** The unified-memory architecture has
+no peer-memory path: `nvidia-peermem` fails and a NCCL init that
+waits for it hangs silently. NCCL on GB10 runs over DMABUF. A
+peermem failure in the logs is expected platform behaviour, not a
+fabric fault; do not chase it, and do not install DOCA OFED to fix
+it (forbidden, `docs/HARDENING.md`).
+
 ## Verify (every node, in order)
 
 1. **Link:** both twins up at 200G (`ethtool <netdev>` / switch port
@@ -79,6 +93,15 @@ Both twins must be listed, or traffic uses only half the link.
    zero failures.
 5. **Bandwidth:** per-twin `ib_write_bw` ≈ 13.0 GB/s (~104 Gb/s) per
    twin is a healthy reference point.
+6. **NCCL sanity:** a short all-reduce (the serving stack's own
+   check, or nccl-tests `all_reduce_perf`) completes at the expected
+   bus bandwidth for the topology. No benchmark number from a
+   cluster is trusted until this gate passes; a fabric that pings
+   clean and fails NCCL is not verified. (Gate practice: NVIDIA's
+   DGX Spark playbooks run the same validation-plus-NCCL sequence.)
+
+Steps 1 to 4 and the GID readback are automated, read-only, in
+`deploy/verify-fabric.sh`.
 
 ## Troubleshooting: port will not train at 200G, check the hotplug flag
 

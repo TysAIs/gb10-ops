@@ -53,6 +53,11 @@ head node) and the inference baseline (section 3) before the first
 node changes. The snapshot is the rollback reference: if a step cannot
 be undone (firmware), the snapshot is the compensating control.
 
+Back up the node's own configuration files in the same pass (the
+Tier 1 backup in `docs/RECOVERY.md`): grub, netplan, the hardening
+sysctls and firewall, chrony, and the two cap units. A repair or a
+rebuild then restores the standard, not a guess.
+
 ## 2. Pre-flight asserts
 
 Stop the cycle if any of these fail on any node:
@@ -67,6 +72,12 @@ Stop the cycle if any of these fail on any node:
   latency is restored even headless.
 - The previous kernel stays installed and its explicit GRUB entry
   stays selectable (the rollback target, section 4).
+- `docs/VERSION-MATRIX.md` records no firmware hold on this node.
+  If a site ever pins firmware deliberately (a held EC or PD
+  version), the hold is written in the matrix first, and a
+  `fwupdmgr update` in this cycle must not silently undo it; the
+  community record includes exactly that accident (a blanket fwupd
+  run re-pushing a firmware a site had rolled back on purpose).
 - Approval for each serving node's reboot is in hand, and the node's
   AC supply is stable for the firmware window.
 
@@ -95,6 +106,17 @@ uvx llama-benchy \
 - A regression beyond run-to-run noise stops the roll. The remaining
   nodes stay on the old stack (a uniform old stack beats a mixed one)
   and the finding goes in the matrix as the qualification result.
+
+Recording discipline for every number this cycle produces (the
+community's benchmark practice, Mia AI Lab's published tables are
+the model): state the clock cap, the GPU clock read under load, the
+context length, the concurrency, the free-memory reserve, and the
+tool version beside the result. A bare tok/s figure is not evidence.
+For a model served with speculative decoding or MTP, benchmark with
+real text prompts (llama-benchy's Gutenberg prompts), not random
+tokens: random tokens mismeasure speculative decoding. Take the
+baseline more than once; the spread between repeats is the noise
+band the regression call is made against.
 
 ## 4. Update steps (per node, canary first)
 

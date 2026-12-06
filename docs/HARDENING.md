@@ -222,6 +222,12 @@ the fixes.
 
 - Headless: default target `multi-user.target`, display stack off
   (`docs/DGX-OS-7.6-HEADLESS.md`).
+- Radio discipline, site choice: Wi-Fi and Bluetooth can be
+  disabled in UEFI on security-sensitive nodes (an NVIDIA platform
+  option since the Jan 2026 release). A node that keeps Wi-Fi as a
+  backup management path keeps it deliberately and records that;
+  `deploy/health-check.sh` reports the Wi-Fi radio state either
+  way, without judging it.
 - GPU clock lock 2200 MHz (`deploy/apply-2200.sh`,
   `gb10-clock-cap.service`); CPU cap 2808 MHz (`deploy/apply-2808.sh`,
   `gb10-cpu-cap.service`).
