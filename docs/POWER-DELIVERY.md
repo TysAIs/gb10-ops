@@ -65,6 +65,13 @@ procedure: Sggin1/DGX-SPARK, `GX10_PD_Throttle_Fix.md`;
 `CREDITS.md`. The EC latch column is Owen's root cause,
 `docs/UPDATE-CYCLE.md` section 5.)
 
+One row needs a post-fix reading: on a node where layer 2 of the
+time-sync standard is applied, `/sys/class/rtc/rtc0` does not exist
+at all. That absence is the fix working, not a third state: with no
+EC-backed clock device, the kernel has nothing to write, so the
+latch column cannot start. Judge such a node by the fan and
+power-budget rows.
+
 ## Recovery
 
 - A hard power-off needs **AC unplugged for 30–60 seconds**; a reboot

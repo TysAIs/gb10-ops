@@ -3,7 +3,7 @@
 #
 # Nothing here changes a node: every probe is a read. Run it after an
 # update cycle (docs/UPDATE-CYCLE.md section 6), on a schedule, or
-# whenever a node feels slow: the EC latch checks (RTC advance,
+# whenever a node feels slow: the EC latch checks (RTC state,
 # STA_UNSYNC, fan speed, chrony state) catch the silent 611 MHz
 # latch described in docs/UPDATE-CYCLE.md section 5. The host-state
 # probes (Secure Boot, governor, THP, memory fragmentation, desktop
@@ -183,9 +183,14 @@ for host in "${HOSTS[@]}"; do
     [ "$(get cap_gpu)" = "active" ] || { echo "   FINDING: gb10-clock-cap not active"; FINDINGS=1; }
     [ "$(get cap_cpu)" = "active" ] || { echo "   FINDING: gb10-cpu-cap not active"; FINDINGS=1; }
     [ "$(get target)" = "multi-user.target" ] || { echo "   FINDING: default target is not multi-user.target"; FINDINGS=1; }
-    # Latch checks.
+    # Latch checks. Under this standard the healthy end state has NO
+    # RTC device at all (layer 2 removed it); a present device is
+    # drift, and a present-but-frozen one is the latch itself.
     if [ "$(get rtc)" = "FROZEN" ]; then
         echo "   FINDING: HARDWARE CLOCK FROZEN: this node is EC-latched. Recovery: shutdown, AC out 1-5 minutes, power on, then the time-sync fix (docs/UPDATE-CYCLE.md section 5)"
+        FINDINGS=1
+    elif [ "$(get rtc)" != "absent" ]; then
+        echo "   FINDING: an RTC device is present: layer 2 of the time-sync standard (RTC removal on the kernel command line) is not in effect on this node (docs/UPDATE-CYCLE.md section 5)"
         FINDINGS=1
     fi
     [ "$(get rtcsync)" = "ARMED" ] && { echo "   FINDING: rtcsync armed in chrony.conf: kernel RTC writes are live, the latch trigger"; FINDINGS=1; }

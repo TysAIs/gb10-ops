@@ -15,7 +15,6 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 APPLY="$HERE/../deploy/apply.sh"
-GATE="$HERE/../deploy/carveout-gate.sh"
 DOUBLE="$HERE/fixtures/attic-installer-double.sh"
 BIN="$HERE/fixtures/bin"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/apply-selftest.XXXXXX")

@@ -16,7 +16,7 @@
 #   GB10_HOSTS="node1 node2" bash apply-grub-default.sh
 #
 # Optional environment:
-#   KERNEL=6.17.0-1032-nvidia    target kernel (must be installed on the node)
+#   KERNEL=7.0.0-1027-nvidia-64k    target kernel (must be installed on the node)
 #   SUBMENU="Advanced options for DGX OS GNU/Linux"
 #   ENTRY_PREFIX="DGX OS GNU/Linux, with Linux"
 #

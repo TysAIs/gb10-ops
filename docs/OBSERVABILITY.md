@@ -34,7 +34,7 @@ Persistent=true
 WantedBy=timers.target
 ```
 
-The latch suite inside the check (RTC advance, `STA_UNSYNC`, fan
+The latch suite inside the check (RTC state, `STA_UNSYNC`, fan
 speed, GPU clock under load) is the part that matters most: a
 latched node serves slowly and reports nothing wrong anywhere else
 (`docs/UPDATE-CYCLE.md` section 5).

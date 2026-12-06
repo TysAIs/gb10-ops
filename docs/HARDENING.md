@@ -78,7 +78,7 @@ See README "Display driver modeset".
 node:
 
 ```
-GRUB_DEFAULT="Advanced options for DGX OS GNU/Linux>DGX OS GNU/Linux, with Linux 7.0.0-1019-nvidia-64k"
+GRUB_DEFAULT="Advanced options for DGX OS GNU/Linux>DGX OS GNU/Linux, with Linux 7.0.0-1027-nvidia-64k"
 ```
 
 Never leave `GRUB_DEFAULT=saved`. With `saved`, the real boot target
